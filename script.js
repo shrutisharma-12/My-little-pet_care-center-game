@@ -722,14 +722,10 @@ function ensureAudioContext() {
   }
 }
 
-// One-shot unlock on the very first pointer/key interaction anywhere on the page.
-// { once: true } removes the listener after the first call.
-function unlockAudioContext() {
-  getAudioContext().catch(() => {});
-}
-document.addEventListener("pointerdown", unlockAudioContext, { once: true });
-document.addEventListener("touchstart", unlockAudioContext, { once: true, passive: true });
-document.addEventListener("keydown", unlockAudioContext, { once: true });
+// AudioContext is created and resumed lazily inside genuine user-gesture handlers
+// (Start button, Lullaby button, Sound toggle). No global pre-unlock listeners are
+// needed and they caused Chrome's autoplay warning by calling new AudioContext()
+// on a non-audio gesture (carousel swipe, difficulty tap, etc.).
 
 function playTone(freqStart, durationSec, type = "sine", delaySec = 0, gainPeak = 0.5, freqEnd = null) {
   if (!gameState.soundEnabled) {
