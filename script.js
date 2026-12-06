@@ -107,7 +107,6 @@ const gameState = {
   facingLeft: false,
   lastPopupTime: 0,
   temporaryMood: null,
-  lullabyOn: false,
   blanketOn: false,
   nightOn: false,
   restBonusGranted: false,
@@ -133,8 +132,6 @@ const gameState = {
 let roundTimerId = null;
 let behaviorIntervalId = null;
 let blinkIntervalId = null;
-let lullabyLoopId = null;
-let lullabyStep = 0;
 let popupTimeoutId = null;
 let speechTimeoutId = null;
 let tempMoodTimeoutId = null;
@@ -723,9 +720,7 @@ function ensureAudioContext() {
 }
 
 // AudioContext is created and resumed lazily inside genuine user-gesture handlers
-// (Start button, Lullaby button, Sound toggle). No global pre-unlock listeners are
-// needed and they caused Chrome's autoplay warning by calling new AudioContext()
-// on a non-audio gesture (carousel swipe, difficulty tap, etc.).
+// (Start button, Sound toggle).
 
 function playTone(freqStart, durationSec, type = "sine", delaySec = 0, gainPeak = 0.5, freqEnd = null) {
   if (!gameState.soundEnabled) {
@@ -759,145 +754,6 @@ function playTone(freqStart, durationSec, type = "sine", delaySec = 0, gainPeak 
   } catch (error) {
     // Allow silent gameplay if browser blocks audio
   }
-}
-
-// ── Lullaby ────────────────────────────────────────────────────────────────
-// C major pentatonic (C4 D4 E4 G4 A4) repeated as a gentle 8-note phrase.
-const LULLABY_NOTES = [261, 294, 329, 392, 440, 392, 329, 294];
-const LULLABY_NOTE_DUR = 0.55;   // seconds per note (0.4–0.8 s range)
-const LULLABY_GAIN_PEAK = 0.13;  // 0.08–0.18 range; audible but soft
-const LULLABY_SCHEDULE_AHEAD = 0.18; // look-ahead window in seconds
-const LULLABY_TICK_MS = 100;         // scheduler fires every 100 ms
-
-let lullabyGainNode = null;      // dedicated gain for the lullaby
-let lullabyNextTime = 0;         // next note start on the audio clock
-let lullabyActiveOscs = [];      // all oscillators currently scheduled
-
-function startLullaby() {
-  stopLullaby();
-  if (!gameState.soundEnabled || !gameState.isActive || gameState.isPaused) {
-    return;
-  }
-
-  // Unlock + resume the AudioContext first, then begin scheduling.
-  getAudioContext().then((ctx) => {
-    if (!ctx || !masterGainNode) return;
-    if (!gameState.lullabyOn || !gameState.isActive || !gameState.soundEnabled) return;
-
-    // Dedicated gain node so we can ramp to 0 quickly on stop.
-    lullabyGainNode = ctx.createGain();
-    lullabyGainNode.gain.setValueAtTime(LULLABY_GAIN_PEAK, ctx.currentTime);
-    lullabyGainNode.connect(masterGainNode);
-
-    lullabyStep = 0;
-    lullabyNextTime = ctx.currentTime;  // start immediately
-
-    // Look-ahead scheduler: runs every LULLABY_TICK_MS and queues notes
-    // slightly ahead of playback so the main thread's jitter does not cause
-    // gaps.  This is the standard Web Audio scheduling pattern.
-    lullabyLoopId = setInterval(() => {
-      if (!gameState.lullabyOn || !gameState.isActive || gameState.isPaused || !gameState.soundEnabled) {
-        stopLullaby();
-        return;
-      }
-      if (!audioCtx || audioCtx.state !== "running") return;
-
-      const scheduleUntil = audioCtx.currentTime + LULLABY_SCHEDULE_AHEAD;
-      while (lullabyNextTime < scheduleUntil) {
-        try {
-          const freq = LULLABY_NOTES[lullabyStep % LULLABY_NOTES.length];
-          const osc = audioCtx.createOscillator();
-          const env = audioCtx.createGain();
-
-          osc.type = "triangle";
-          osc.frequency.setValueAtTime(freq, lullabyNextTime);
-
-          // Soft attack + release envelope
-          env.gain.setValueAtTime(0.001, lullabyNextTime);
-          env.gain.linearRampToValueAtTime(LULLABY_GAIN_PEAK, lullabyNextTime + 0.06);
-          env.gain.exponentialRampToValueAtTime(0.001, lullabyNextTime + LULLABY_NOTE_DUR - 0.04);
-
-          osc.connect(env);
-          env.connect(lullabyGainNode);
-
-          osc.start(lullabyNextTime);
-          osc.stop(lullabyNextTime + LULLABY_NOTE_DUR);
-
-          lullabyActiveOscs.push(osc);
-
-          // Clean up finished oscillators to avoid memory growth
-          osc.onended = () => {
-            const idx = lullabyActiveOscs.indexOf(osc);
-            if (idx !== -1) lullabyActiveOscs.splice(idx, 1);
-            try { osc.disconnect(); } catch (_) {}
-            try { env.disconnect(); } catch (_) {}
-          };
-
-          lullabyStep = (lullabyStep + 1) % LULLABY_NOTES.length;
-          lullabyNextTime += LULLABY_NOTE_DUR;
-        } catch (err) {
-          console.warn("Lullaby scheduler error:", err);
-          stopLullaby();
-          return;
-        }
-      }
-    }, LULLABY_TICK_MS);
-
-  }).catch((err) => {
-    console.warn("Lullaby AudioContext error:", err);
-  });
-}
-
-function stopLullaby() {
-  clearInterval(lullabyLoopId);
-  lullabyLoopId = null;
-
-  // Ramp gain to 0 quickly (10 ms) then disconnect, so there is no click artefact.
-  if (lullabyGainNode && audioCtx) {
-    try {
-      const now = audioCtx.currentTime;
-      lullabyGainNode.gain.cancelScheduledValues(now);
-      lullabyGainNode.gain.setValueAtTime(lullabyGainNode.gain.value, now);
-      lullabyGainNode.gain.linearRampToValueAtTime(0, now + 0.01);
-      setTimeout(() => {
-        try { lullabyGainNode.disconnect(); } catch (_) {}
-        lullabyGainNode = null;
-      }, 20);
-    } catch (_) {
-      lullabyGainNode = null;
-    }
-  }
-
-  // Stop and disconnect every pending oscillator.
-  lullabyActiveOscs.forEach((osc) => {
-    try { osc.stop(); } catch (_) {}
-    try { osc.disconnect(); } catch (_) {}
-  });
-  lullabyActiveOscs = [];
-}
-
-// Keep old names as thin wrappers so all existing call-sites keep working.
-function startLullabyLoop() { startLullaby(); }
-function stopLullabyLoop() { stopLullaby(); }
-
-function stopAllLoopingSounds() {
-  stopLullaby();
-  gameState.lullabyOn = false;
-}
-
-// ── Music-note visual cue ──────────────────────────────────────────────────
-function showLullabyCue() {
-  removeLullabyCue();
-  const cue = document.createElement("div");
-  cue.id = "lullabyCue";
-  cue.setAttribute("aria-hidden", "true");
-  cue.innerHTML = "<span>♪</span><span>♫</span><span>♩</span>";
-  petStage.appendChild(cue);
-}
-
-function removeLullabyCue() {
-  const existing = document.getElementById("lullabyCue");
-  if (existing) existing.remove();
 }
 
 function playSound(type) {
@@ -1001,25 +857,17 @@ function playSound(type) {
 }
 
 function toggleSound() {
-  getAudioContext().then(() => {
-    gameState.soundEnabled = !gameState.soundEnabled;
-    soundToggleBtn.textContent = gameState.soundEnabled ? "🔊" : "🔇";
-    soundToggleBtn.title = gameState.soundEnabled ? "Sound On" : "Sound Off";
-    if (!gameState.soundEnabled) {
-      stopLullaby();
-      removeLullabyCue();
-    } else if (gameState.lullabyOn && gameState.isActive && !gameState.isPaused) {
-      startLullaby();
-    }
-    try {
-      localStorage.setItem(SOUND_PREF_STORAGE_KEY, String(gameState.soundEnabled));
-    } catch (e) {
-      // Ignore storage errors
-    }
-    if (gameState.soundEnabled) {
-      playSound("select");
-    }
-  }).catch(() => {});
+  gameState.soundEnabled = !gameState.soundEnabled;
+  soundToggleBtn.textContent = gameState.soundEnabled ? "🔊" : "🔇";
+  soundToggleBtn.title = gameState.soundEnabled ? "Sound On" : "Sound Off";
+  try {
+    localStorage.setItem(SOUND_PREF_STORAGE_KEY, String(gameState.soundEnabled));
+  } catch (e) {
+    // Ignore storage errors
+  }
+  if (gameState.soundEnabled) {
+    playSound("select");
+  }
 }
 
 function loadPreferencesAndScores() {
@@ -1074,7 +922,6 @@ function clearAllTimers() {
   clearInterval(behaviorIntervalId);
   clearInterval(blinkIntervalId);
   clearInterval(countUpTimerId);
-  stopLullabyLoop();
   roundTimerId = null;
   behaviorIntervalId = null;
   blinkIntervalId = null;
@@ -1549,11 +1396,7 @@ function startRound() {
     return;
   }
 
-  // Unlock / resume AudioContext on the Start button press (counts as a user gesture).
-  getAudioContext().catch(() => {});
-
   clearAllTimers();
-  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1582,7 +1425,6 @@ function startRound() {
   gameState.lastMood = "happy";
   gameState.lastPopupTime = 0;
   gameState.temporaryMood = null;
-  gameState.lullabyOn = false;
   gameState.blanketOn = false;
   gameState.nightOn = false;
   gameState.restBonusGranted = false;
@@ -1622,7 +1464,6 @@ function endRound(outcome) {
   gameState.isPaused = false;
   gameState.roundCompleted = true;
   clearAllTimers();
-  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1701,7 +1542,6 @@ function resetGame() {
   gameState.facingLeft = false;
 
   clearAllTimers();
-  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1728,8 +1568,6 @@ function pauseRound() {
     return;
   }
   gameState.isPaused = true;
-  stopLullaby();
-  removeLullabyCue();
   setActionButtonsEnabled(false);
   pauseOverlay.classList.remove("hidden");
   pauseBtn.textContent = "▶";
@@ -1745,10 +1583,6 @@ function resumeRound() {
   pauseOverlay.classList.add("hidden");
   setActionButtonsEnabled(true);
   pauseBtn.textContent = "⏸️";
-  if (gameState.lullabyOn) {
-    startLullaby();
-    showLullabyCue();
-  }
   playSound("tap");
 }
 
@@ -1760,8 +1594,6 @@ function requestResetWithConfirm() {
   if (!gameState.isPaused) {
     gameState.isPaused = true;
     gameState.pausedByConfirm = true;
-    stopLullaby();
-    removeLullabyCue();
     setActionButtonsEnabled(false);
   }
   resetConfirmModal.classList.remove("hidden");
@@ -1774,10 +1606,6 @@ function cancelReset() {
     gameState.isPaused = false;
     gameState.pausedByConfirm = false;
     setActionButtonsEnabled(true);
-    if (gameState.lullabyOn) {
-      startLullaby();
-      showLullabyCue();
-    }
   }
   playSound("tap");
 }
@@ -1938,18 +1766,14 @@ function attachDragOrTap(buttonEl, onActivate) {
   });
 }
 
-// Sync Rest DOM strictly from isolated state booleans (lullabyOn, blanketOn, nightOn)
+// Sync Rest DOM strictly from isolated state booleans (blanketOn, nightOn)
 function syncRestDOM() {
   petStage.classList.toggle("night-mode", gameState.nightOn);
   sleepBlanket.classList.toggle("hidden", !gameState.blanketOn);
 
-  const lullabyBtnEl = document.getElementById("restLullabyBtn");
   const blanketBtnEl = document.getElementById("restBlanketBtn");
   const nightBtnEl = document.getElementById("restNightBtn");
 
-  if (lullabyBtnEl) {
-    lullabyBtnEl.classList.toggle("active-toggle", gameState.lullabyOn);
-  }
   if (blanketBtnEl) {
     blanketBtnEl.classList.toggle("active-toggle", gameState.blanketOn);
   }
@@ -1962,12 +1786,7 @@ function hideActivityZone() {
   const wasInRest = gameState.activeZone === "rest";
   gameState.activeZone = null;
 
-  // Only stop the lullaby (and clear its state) when leaving the rest zone.
-  // Other zones should not touch the lullaby at all.
   if (wasInRest) {
-    stopLullaby();
-    removeLullabyCue();
-    gameState.lullabyOn = false;
     gameState.blanketOn = false;
     gameState.nightOn = false;
   }
@@ -1984,11 +1803,8 @@ function showActivityZone(zoneName) {
     return;
   }
 
-  // Switching to a non-rest zone: stop lullaby and clear rest state.
+  // Switching to a non-rest zone: clear rest state.
   if (zoneName !== "rest") {
-    stopLullaby();
-    removeLullabyCue();
-    gameState.lullabyOn = false;
     gameState.blanketOn = false;
     gameState.nightOn = false;
     syncRestDOM();
@@ -2068,14 +1884,7 @@ function showActivityZone(zoneName) {
   } else if (zoneName === "rest") {
     gameState.restBonusGranted = false;
     activityTitle.textContent = "🌙 Rest Corner";
-    activityPrompt.textContent = `Combine Lullaby, Blanket, or Night, or tap Wake Up!`;
-
-    const lullabyBtn = document.createElement("button");
-    lullabyBtn.id = "restLullabyBtn";
-    lullabyBtn.type = "button";
-    lullabyBtn.className = "activity-item-btn";
-    lullabyBtn.innerHTML = `<span class="activity-item-icon">🎶</span><span>Lullaby</span>`;
-    lullabyBtn.addEventListener("click", () => restPet("lullaby"));
+    activityPrompt.textContent = `Use Blanket or Night, or tap Wake Up!`;
 
     const blanketBtn = document.createElement("button");
     blanketBtn.id = "restBlanketBtn";
@@ -2098,7 +1907,6 @@ function showActivityZone(zoneName) {
     wakeBtn.innerHTML = `<span class="activity-item-icon">☀️</span><span>Wake Up</span>`;
     wakeBtn.addEventListener("click", () => restPet("wakeup"));
 
-    activityInteractiveArea.appendChild(lullabyBtn);
     activityInteractiveArea.appendChild(blanketBtn);
     activityInteractiveArea.appendChild(nightBtn);
     activityInteractiveArea.appendChild(wakeBtn);
@@ -2324,25 +2132,13 @@ function playWithPet(toyKind = "ball") {
   checkGameOver();
 }
 
-// Care Action 4: Isolated Rest Controls (Lullaby, Blanket, Night, Wake Up)
+// Care Action 4: Isolated Rest Controls (Blanket, Night, Wake Up)
 function restPet(control = "blanket") {
   if (!gameState.isActive || gameState.isPaused) {
     return;
   }
 
-  if (control === "lullaby") {
-    gameState.lullabyOn = !gameState.lullabyOn;
-    if (gameState.lullabyOn) {
-      startLullaby();
-      showLullabyCue();
-      speechBubble.textContent = "♪ Soft sleepy lullaby... ♪";
-    } else {
-      stopLullaby();
-      removeLullabyCue();
-      speechBubble.textContent = "Lullaby paused.";
-    }
-    syncRestDOM();
-  } else if (control === "blanket") {
+  if (control === "blanket") {
     gameState.blanketOn = !gameState.blanketOn;
     playSound("tap");
     syncRestDOM();
@@ -2355,9 +2151,6 @@ function restPet(control = "blanket") {
     syncRestDOM();
     speechBubble.textContent = gameState.nightOn ? "Starry night lights!" : "Bright sunny day!";
   } else if (control === "wakeup") {
-    stopLullaby();
-    removeLullabyCue();
-    gameState.lullabyOn = false;
     gameState.blanketOn = false;
     gameState.nightOn = false;
     syncRestDOM();
@@ -2367,9 +2160,9 @@ function restPet(control = "blanket") {
     return;
   }
 
-  // Grant rest energy/health/score ONLY when the pet actually needs rest and relevant rest control is active
+  // Grant rest energy/health/score ONLY when the pet actually needs rest and a rest control is active
   const needsRest = gameState.stats.energy < 88 || gameState.stats.health < 88;
-  const anyRestActive = gameState.lullabyOn || gameState.blanketOn || gameState.nightOn;
+  const anyRestActive = gameState.blanketOn || gameState.nightOn;
 
   if (needsRest && anyRestActive && !gameState.restBonusGranted) {
     gameState.restBonusGranted = true;
@@ -2444,10 +2237,7 @@ checkupBtn.addEventListener("click", checkupPet);
 medicineBtn.addEventListener("click", giveMedicine);
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) {
-    stopLullaby();
-    removeLullabyCue();
-  }
+  // No looping sounds to stop currently.
 });
 
 actionButtons.forEach((btn) => {
