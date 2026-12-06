@@ -672,11 +672,14 @@ function initCarouselInteractions() {
 }
 
 // Custom Web Audio API Sound Engine (no external files, safe fallback)
-function ensureAudioContext() {
+
+// Lazy AudioContext: created only inside a user gesture; always resumed before use.
+// Returns a Promise that resolves to the AudioContext, or null if unavailable.
+function getAudioContext() {
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) {
-      return null;
+      return Promise.resolve(null);
     }
     if (!audioCtx) {
       audioCtx = new AudioContextClass();
@@ -685,13 +688,48 @@ function ensureAudioContext() {
       masterGainNode.connect(audioCtx.destination);
     }
     if (audioCtx.state === "suspended") {
-      audioCtx.resume();
+      return audioCtx.resume().then(() => audioCtx).catch((err) => {
+        console.warn("AudioContext resume failed:", err);
+        return null;
+      });
+    }
+    return Promise.resolve(audioCtx);
+  } catch (err) {
+    console.warn("AudioContext creation failed:", err);
+    return Promise.resolve(null);
+  }
+}
+
+// Synchronous helper used by short effect sounds (fire-and-forget is fine here
+// because these are always called from a click/keydown handler that has already
+// unlocked the context via getAudioContext()).
+function ensureAudioContext() {
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!audioCtx) {
+      audioCtx = new AudioContextClass();
+      masterGainNode = audioCtx.createGain();
+      masterGainNode.gain.setValueAtTime(0.16, audioCtx.currentTime);
+      masterGainNode.connect(audioCtx.destination);
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch((err) => console.warn("AudioContext resume:", err));
     }
     return audioCtx;
-  } catch (error) {
+  } catch (err) {
     return null;
   }
 }
+
+// One-shot unlock on the very first pointer/key interaction anywhere on the page.
+// { once: true } removes the listener after the first call.
+function unlockAudioContext() {
+  getAudioContext().catch(() => {});
+}
+document.addEventListener("pointerdown", unlockAudioContext, { once: true });
+document.addEventListener("touchstart", unlockAudioContext, { once: true, passive: true });
+document.addEventListener("keydown", unlockAudioContext, { once: true });
 
 function playTone(freqStart, durationSec, type = "sine", delaySec = 0, gainPeak = 0.5, freqEnd = null) {
   if (!gameState.soundEnabled) {
@@ -727,33 +765,143 @@ function playTone(freqStart, durationSec, type = "sine", delaySec = 0, gainPeak 
   }
 }
 
-const LULLABY_NOTES = [392, 440, 494, 392, 330, 392, 440, 349];
+// ── Lullaby ────────────────────────────────────────────────────────────────
+// C major pentatonic (C4 D4 E4 G4 A4) repeated as a gentle 8-note phrase.
+const LULLABY_NOTES = [261, 294, 329, 392, 440, 392, 329, 294];
+const LULLABY_NOTE_DUR = 0.55;   // seconds per note (0.4–0.8 s range)
+const LULLABY_GAIN_PEAK = 0.13;  // 0.08–0.18 range; audible but soft
+const LULLABY_SCHEDULE_AHEAD = 0.18; // look-ahead window in seconds
+const LULLABY_TICK_MS = 100;         // scheduler fires every 100 ms
 
-function startLullabyLoop() {
-  stopLullabyLoop();
+let lullabyGainNode = null;      // dedicated gain for the lullaby
+let lullabyNextTime = 0;         // next note start on the audio clock
+let lullabyActiveOscs = [];      // all oscillators currently scheduled
+
+function startLullaby() {
+  stopLullaby();
   if (!gameState.soundEnabled || !gameState.isActive || gameState.isPaused) {
     return;
   }
-  lullabyStep = 0;
-  playTone(LULLABY_NOTES[0], 0.42, "sine", 0, 0.25);
-  lullabyLoopId = setInterval(() => {
-    if (!gameState.lullabyOn || !gameState.isActive || gameState.isPaused || !gameState.soundEnabled) {
-      stopLullabyLoop();
-      return;
-    }
-    lullabyStep = (lullabyStep + 1) % LULLABY_NOTES.length;
-    playTone(LULLABY_NOTES[lullabyStep], 0.44, "sine", 0, 0.24);
-  }, 560);
+
+  // Unlock + resume the AudioContext first, then begin scheduling.
+  getAudioContext().then((ctx) => {
+    if (!ctx || !masterGainNode) return;
+    if (!gameState.lullabyOn || !gameState.isActive || !gameState.soundEnabled) return;
+
+    // Dedicated gain node so we can ramp to 0 quickly on stop.
+    lullabyGainNode = ctx.createGain();
+    lullabyGainNode.gain.setValueAtTime(LULLABY_GAIN_PEAK, ctx.currentTime);
+    lullabyGainNode.connect(masterGainNode);
+
+    lullabyStep = 0;
+    lullabyNextTime = ctx.currentTime;  // start immediately
+
+    // Look-ahead scheduler: runs every LULLABY_TICK_MS and queues notes
+    // slightly ahead of playback so the main thread's jitter does not cause
+    // gaps.  This is the standard Web Audio scheduling pattern.
+    lullabyLoopId = setInterval(() => {
+      if (!gameState.lullabyOn || !gameState.isActive || gameState.isPaused || !gameState.soundEnabled) {
+        stopLullaby();
+        return;
+      }
+      if (!audioCtx || audioCtx.state !== "running") return;
+
+      const scheduleUntil = audioCtx.currentTime + LULLABY_SCHEDULE_AHEAD;
+      while (lullabyNextTime < scheduleUntil) {
+        try {
+          const freq = LULLABY_NOTES[lullabyStep % LULLABY_NOTES.length];
+          const osc = audioCtx.createOscillator();
+          const env = audioCtx.createGain();
+
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, lullabyNextTime);
+
+          // Soft attack + release envelope
+          env.gain.setValueAtTime(0.001, lullabyNextTime);
+          env.gain.linearRampToValueAtTime(LULLABY_GAIN_PEAK, lullabyNextTime + 0.06);
+          env.gain.exponentialRampToValueAtTime(0.001, lullabyNextTime + LULLABY_NOTE_DUR - 0.04);
+
+          osc.connect(env);
+          env.connect(lullabyGainNode);
+
+          osc.start(lullabyNextTime);
+          osc.stop(lullabyNextTime + LULLABY_NOTE_DUR);
+
+          lullabyActiveOscs.push(osc);
+
+          // Clean up finished oscillators to avoid memory growth
+          osc.onended = () => {
+            const idx = lullabyActiveOscs.indexOf(osc);
+            if (idx !== -1) lullabyActiveOscs.splice(idx, 1);
+            try { osc.disconnect(); } catch (_) {}
+            try { env.disconnect(); } catch (_) {}
+          };
+
+          lullabyStep = (lullabyStep + 1) % LULLABY_NOTES.length;
+          lullabyNextTime += LULLABY_NOTE_DUR;
+        } catch (err) {
+          console.warn("Lullaby scheduler error:", err);
+          stopLullaby();
+          return;
+        }
+      }
+    }, LULLABY_TICK_MS);
+
+  }).catch((err) => {
+    console.warn("Lullaby AudioContext error:", err);
+  });
 }
 
-function stopLullabyLoop() {
+function stopLullaby() {
   clearInterval(lullabyLoopId);
   lullabyLoopId = null;
+
+  // Ramp gain to 0 quickly (10 ms) then disconnect, so there is no click artefact.
+  if (lullabyGainNode && audioCtx) {
+    try {
+      const now = audioCtx.currentTime;
+      lullabyGainNode.gain.cancelScheduledValues(now);
+      lullabyGainNode.gain.setValueAtTime(lullabyGainNode.gain.value, now);
+      lullabyGainNode.gain.linearRampToValueAtTime(0, now + 0.01);
+      setTimeout(() => {
+        try { lullabyGainNode.disconnect(); } catch (_) {}
+        lullabyGainNode = null;
+      }, 20);
+    } catch (_) {
+      lullabyGainNode = null;
+    }
+  }
+
+  // Stop and disconnect every pending oscillator.
+  lullabyActiveOscs.forEach((osc) => {
+    try { osc.stop(); } catch (_) {}
+    try { osc.disconnect(); } catch (_) {}
+  });
+  lullabyActiveOscs = [];
 }
 
+// Keep old names as thin wrappers so all existing call-sites keep working.
+function startLullabyLoop() { startLullaby(); }
+function stopLullabyLoop() { stopLullaby(); }
+
 function stopAllLoopingSounds() {
-  stopLullabyLoop();
+  stopLullaby();
   gameState.lullabyOn = false;
+}
+
+// ── Music-note visual cue ──────────────────────────────────────────────────
+function showLullabyCue() {
+  removeLullabyCue();
+  const cue = document.createElement("div");
+  cue.id = "lullabyCue";
+  cue.setAttribute("aria-hidden", "true");
+  cue.innerHTML = "<span>♪</span><span>♫</span><span>♩</span>";
+  petStage.appendChild(cue);
+}
+
+function removeLullabyCue() {
+  const existing = document.getElementById("lullabyCue");
+  if (existing) existing.remove();
 }
 
 function playSound(type) {
@@ -857,22 +1005,25 @@ function playSound(type) {
 }
 
 function toggleSound() {
-  gameState.soundEnabled = !gameState.soundEnabled;
-  soundToggleBtn.textContent = gameState.soundEnabled ? "🔊" : "🔇";
-  soundToggleBtn.title = gameState.soundEnabled ? "Sound On" : "Sound Off";
-  if (!gameState.soundEnabled) {
-    stopLullabyLoop();
-  } else if (gameState.lullabyOn && gameState.isActive && !gameState.isPaused) {
-    startLullabyLoop();
-  }
-  try {
-    localStorage.setItem(SOUND_PREF_STORAGE_KEY, String(gameState.soundEnabled));
-  } catch (e) {
-    // Ignore storage errors
-  }
-  if (gameState.soundEnabled) {
-    playSound("select");
-  }
+  getAudioContext().then(() => {
+    gameState.soundEnabled = !gameState.soundEnabled;
+    soundToggleBtn.textContent = gameState.soundEnabled ? "🔊" : "🔇";
+    soundToggleBtn.title = gameState.soundEnabled ? "Sound On" : "Sound Off";
+    if (!gameState.soundEnabled) {
+      stopLullaby();
+      removeLullabyCue();
+    } else if (gameState.lullabyOn && gameState.isActive && !gameState.isPaused) {
+      startLullaby();
+    }
+    try {
+      localStorage.setItem(SOUND_PREF_STORAGE_KEY, String(gameState.soundEnabled));
+    } catch (e) {
+      // Ignore storage errors
+    }
+    if (gameState.soundEnabled) {
+      playSound("select");
+    }
+  }).catch(() => {});
 }
 
 function loadPreferencesAndScores() {
@@ -1402,7 +1553,11 @@ function startRound() {
     return;
   }
 
+  // Unlock / resume AudioContext on the Start button press (counts as a user gesture).
+  getAudioContext().catch(() => {});
+
   clearAllTimers();
+  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1471,6 +1626,7 @@ function endRound(outcome) {
   gameState.isPaused = false;
   gameState.roundCompleted = true;
   clearAllTimers();
+  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1549,6 +1705,7 @@ function resetGame() {
   gameState.facingLeft = false;
 
   clearAllTimers();
+  removeLullabyCue();
   hideActivityZone();
   pauseOverlay.classList.add("hidden");
   resetConfirmModal.classList.add("hidden");
@@ -1575,7 +1732,8 @@ function pauseRound() {
     return;
   }
   gameState.isPaused = true;
-  stopLullabyLoop();
+  stopLullaby();
+  removeLullabyCue();
   setActionButtonsEnabled(false);
   pauseOverlay.classList.remove("hidden");
   pauseBtn.textContent = "▶";
@@ -1592,7 +1750,8 @@ function resumeRound() {
   setActionButtonsEnabled(true);
   pauseBtn.textContent = "⏸️";
   if (gameState.lullabyOn) {
-    startLullabyLoop();
+    startLullaby();
+    showLullabyCue();
   }
   playSound("tap");
 }
@@ -1605,7 +1764,8 @@ function requestResetWithConfirm() {
   if (!gameState.isPaused) {
     gameState.isPaused = true;
     gameState.pausedByConfirm = true;
-    stopLullabyLoop();
+    stopLullaby();
+    removeLullabyCue();
     setActionButtonsEnabled(false);
   }
   resetConfirmModal.classList.remove("hidden");
@@ -1619,7 +1779,8 @@ function cancelReset() {
     gameState.pausedByConfirm = false;
     setActionButtonsEnabled(true);
     if (gameState.lullabyOn) {
-      startLullabyLoop();
+      startLullaby();
+      showLullabyCue();
     }
   }
   playSound("tap");
@@ -1802,10 +1963,19 @@ function syncRestDOM() {
 }
 
 function hideActivityZone() {
+  const wasInRest = gameState.activeZone === "rest";
   gameState.activeZone = null;
-  stopAllLoopingSounds();
-  gameState.blanketOn = false;
-  gameState.nightOn = false;
+
+  // Only stop the lullaby (and clear its state) when leaving the rest zone.
+  // Other zones should not touch the lullaby at all.
+  if (wasInRest) {
+    stopLullaby();
+    removeLullabyCue();
+    gameState.lullabyOn = false;
+    gameState.blanketOn = false;
+    gameState.nightOn = false;
+  }
+
   syncRestDOM();
   activityZone.classList.add("hidden");
   activityInteractiveArea.innerHTML = "";
@@ -1818,11 +1988,15 @@ function showActivityZone(zoneName) {
     return;
   }
 
-  // Starting any other action stops the lullaby & clears rest state
-  stopAllLoopingSounds();
-  gameState.blanketOn = false;
-  gameState.nightOn = false;
-  syncRestDOM();
+  // Switching to a non-rest zone: stop lullaby and clear rest state.
+  if (zoneName !== "rest") {
+    stopLullaby();
+    removeLullabyCue();
+    gameState.lullabyOn = false;
+    gameState.blanketOn = false;
+    gameState.nightOn = false;
+    syncRestDOM();
+  }
 
   const pet = PETS[gameState.selectedPet];
   gameState.activeZone = zoneName;
@@ -2163,10 +2337,12 @@ function restPet(control = "blanket") {
   if (control === "lullaby") {
     gameState.lullabyOn = !gameState.lullabyOn;
     if (gameState.lullabyOn) {
-      startLullabyLoop();
+      startLullaby();
+      showLullabyCue();
       speechBubble.textContent = "♪ Soft sleepy lullaby... ♪";
     } else {
-      stopLullabyLoop();
+      stopLullaby();
+      removeLullabyCue();
       speechBubble.textContent = "Lullaby paused.";
     }
     syncRestDOM();
@@ -2183,7 +2359,9 @@ function restPet(control = "blanket") {
     syncRestDOM();
     speechBubble.textContent = gameState.nightOn ? "Starry night lights!" : "Bright sunny day!";
   } else if (control === "wakeup") {
-    stopAllLoopingSounds();
+    stopLullaby();
+    removeLullabyCue();
+    gameState.lullabyOn = false;
     gameState.blanketOn = false;
     gameState.nightOn = false;
     syncRestDOM();
@@ -2221,7 +2399,6 @@ function checkupPet() {
   if (!gameState.isActive || gameState.isPaused || checkupBtn.disabled) {
     return;
   }
-  stopAllLoopingSounds();
   gameState.activityCounts.care += 1;
   gameState.stats.health += 8;
   gameState.stats.happiness += 4;
@@ -2239,7 +2416,6 @@ function giveMedicine() {
   if (!gameState.isActive || gameState.isPaused || medicineBtn.disabled) {
     return;
   }
-  stopAllLoopingSounds();
   gameState.activityCounts.care += 1;
   gameState.stats.health += 22;
   gameState.stats.happiness += 5;
@@ -2273,7 +2449,8 @@ medicineBtn.addEventListener("click", giveMedicine);
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    stopLullabyLoop();
+    stopLullaby();
+    removeLullabyCue();
   }
 });
 
