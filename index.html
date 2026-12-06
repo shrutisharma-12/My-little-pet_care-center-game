@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>My Little Pet Pal</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">🐾</span>
+        <div class="brand-text">
+          <h1>My Little Pet </h1>
+          <p class="tagline">Shruti's Pet Care Centre</p>
+        </div>
+      </div>
+
+      <!-- Active Round HUD -->
+      <div id="gameHud" class="game-hud hidden" aria-label="Game status">
+        <span id="difficultyBadge" class="hud-diff-badge">🌱 Easy</span>
+
+        <div id="scorePill" class="hud-pill score-pill">
+          <span class="hud-icon" aria-hidden="true">⭐</span>
+          <span class="hud-label">Score</span>
+          <span id="scoreDisplay" class="hud-value">0</span>
+        </div>
+
+        <div id="timerPill" class="hud-pill timer-pill">
+          <span class="hud-icon" aria-hidden="true">⏱️</span>
+          <span class="hud-label">Time</span>
+          <span id="timerDisplay" class="hud-value">60s</span>
+        </div>
+
+        <button id="pauseBtn" class="btn-hud" type="button" aria-label="Pause or resume game" title="Pause">
+          ⏸️
+        </button>
+        <button id="resetRequestBtn" class="btn-hud btn-hud-reset" type="button" aria-label="Reset to pet selection"
+          title="Menu / Reset">
+          🏠
+        </button>
+      </div>
+
+      <!-- Global Controls -->
+      <div class="top-right-controls">
+        <div class="badge best-score-badge">
+          <span class="badge-label">🏆 Best</span>
+          <span id="bestScoreDisplay" class="badge-value">0</span>
+        </div>
+        <button id="soundToggleBtn" class="btn-icon" type="button" aria-label="Toggle sound effects" title="Sound On">
+          🔊
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Stage -->
+    <main class="main-stage">
+      <!-- Screen 1: Side-Scrolling Pet Selection Carousel -->
+      <section id="selectionScreen" class="screen-panel selection-screen" aria-label="Choose your pet">
+        <div class="selection-decor" aria-hidden="true">
+          <span class="decor-float decor-1">🐾</span>
+          <span class="decor-float decor-2">☁️</span>
+          <span class="decor-float decor-3">🦋</span>
+          <span class="decor-float decor-4">⭐</span>
+          <span class="decor-float decor-5">🧶</span>
+          <span class="decor-float decor-6">🥣</span>
+        </div>
+
+        <div class="selection-intro">
+          <h2>Welcome to the Pet Care Centre!</h2>
+          <p class="instructions-line">
+            Swipe, drag, or use the arrows to pick Oreo, Bruno, or Kiwi. Watch their behaviour—no bars during play—and
+            care for every need before time runs out!
+          </p>
+        </div>
+
+        <div class="carousel-wrapper">
+          <button id="carouselPrevBtn" class="carousel-arrow carousel-prev" type="button" aria-label="Previous pet">
+            ‹
+          </button>
+
+          <div id="carouselViewport" class="carousel-viewport" tabindex="0"
+            aria-label="Pet carousel, use left and right arrows">
+            <div id="carouselTrack" class="carousel-track">
+              <article class="pet-card pet-theme-cat" data-pet="cat" data-index="0">
+                <div class="pet-card-art" id="preview-cat" aria-hidden="true"></div>
+                <div class="pet-card-info">
+                  <h3>Oreo the Cat</h3>
+                  <p class="pet-trait">Oreo the Cat loves naps</p>
+                  <button type="button" class="btn-select-pet" data-select-pet="cat">Select Oreo</button>
+                </div>
+              </article>
+
+              <article class="pet-card pet-theme-dog" data-pet="dog" data-index="1">
+                <div class="pet-card-art" id="preview-dog" aria-hidden="true"></div>
+                <div class="pet-card-info">
+                  <h3>Bruno the Dog</h3>
+                  <p class="pet-trait">Bruno the Dog loves fetch</p>
+                  <button type="button" class="btn-select-pet" data-select-pet="dog">Select Bruno</button>
+                </div>
+              </article>
+
+              <article class="pet-card pet-theme-parrot" data-pet="parrot" data-index="2">
+                <div class="pet-card-art" id="preview-parrot" aria-hidden="true"></div>
+                <div class="pet-card-info">
+                  <h3>Kiwi the Parrot</h3>
+                  <p class="pet-trait">Kiwi the Parrot loves songs</p>
+                  <button type="button" class="btn-select-pet" data-select-pet="parrot">Select Kiwi</button>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <button id="carouselNextBtn" class="carousel-arrow carousel-next" type="button" aria-label="Next pet">
+            ›
+          </button>
+        </div>
+
+        <div class="carousel-dots" id="carouselDots" aria-label="Pet slide indicators">
+          <button type="button" class="dot-btn active" data-dot="0" aria-label="Show Cat"></button>
+          <button type="button" class="dot-btn" data-dot="1" aria-label="Show Dog"></button>
+          <button type="button" class="dot-btn" data-dot="2" aria-label="Show Parrot"></button>
+        </div>
+
+        <div class="selection-footer">
+          <div class="difficulty-box">
+            <span class="diff-heading">Difficulty:</span>
+            <div class="difficulty-buttons">
+              <button type="button" class="diff-btn selected" data-difficulty="easy">
+                <span class="diff-title">🌱 Easy</span>
+                <span class="diff-desc">60s · Gentle</span>
+              </button>
+              <button type="button" class="diff-btn" data-difficulty="normal">
+                <span class="diff-title">⭐ Normal</span>
+                <span class="diff-desc">45s · Lively</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="startBox" class="start-box hidden">
+            <p id="selectedPetSummary" class="selected-summary"></p>
+            <button id="startBtn" class="btn-primary btn-large" type="button">
+              ▶ Start Game
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Screen 2: Vibrant Pet-Hospitality Centre & Playroom -->
+      <section id="gameScreen" class="game-frame hidden" aria-label="Pet Care Centre">
+        <div id="petStage" class="pet-stage">
+          <!-- Multi-layered Reception, Hospitality & Garden Backdrop -->
+          <div class="room-backdrop" aria-hidden="true">
+            <!-- Twinkling Fairy Lights -->
+            <div class="fairy-lights">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+
+            <!-- Care Centre Sign & Wall Clock -->
+            <div class="care-sign-board">
+              <span class="sign-cross">✚</span>
+              <span>Pet Care Centre</span>
+            </div>
+
+            <div class="wall-clock">
+              <span class="clock-hand-hour"></span>
+              <span class="clock-hand-min"></span>
+              <span class="clock-dot"></span>
+            </div>
+
+            <!-- Framed Pet Pictures -->
+            <div class="wall-frames">
+              <div class="pic-frame">🐾</div>
+              <div class="pic-frame">🌼</div>
+            </div>
+
+            <!-- Garden Window with Curtains, Butterflies, Flowers, Fence & Sky -->
+            <div class="room-window">
+              <div class="curtain curtain-left"></div>
+              <div class="curtain curtain-right"></div>
+              <div class="window-sun"></div>
+              <div class="cloud cloud-1"></div>
+              <div class="cloud cloud-2"></div>
+              <div class="night-moon">🌙</div>
+              <div class="night-stars">✦ ✧ ★ ✦</div>
+              <div class="garden-butterfly">🦋</div>
+              <div class="garden-meadow">
+                <span class="garden-fence"></span>
+                <span class="garden-flowers">🌷 🌼 🌸</span>
+              </div>
+              <div class="window-sill"></div>
+            </div>
+
+            <!-- Hospitality & Care Cabinet (First-Aid, Stethoscope, Medicine) -->
+            <div class="care-cabinet">
+              <span class="cab-title">Care</span>
+              <div class="cab-items">
+                <span title="First-Aid">🧰</span>
+                <span title="Stethoscope">🩺</span>
+                <span title="Medicine">💊</span>
+              </div>
+            </div>
+
+            <!-- Hanging Rest Lamp -->
+            <div id="roomLamp" class="room-lamp">
+              <div class="lamp-cord"></div>
+              <div class="lamp-shade"></div>
+              <div class="lamp-glow"></div>
+            </div>
+
+            <!-- Ambient Dust Sparkles -->
+            <div class="ambient-sparkles">
+              <span>✦</span><span>✧</span><span>✦</span>
+            </div>
+
+            <!-- Room Floor & Soft Rug -->
+            <div class="room-floor">
+              <div class="cosy-rug"></div>
+            </div>
+          </div>
+
+          <!-- Top Info Overlay -->
+          <div class="stage-top-row">
+            <span id="petNameTag" class="pet-name-tag">Pet </span>
+            <span id="moodBadge" class="mood-badge">Happy</span>
+          </div>
+
+          <!-- Sliding Non-Intrusive Need / Feedback Pop-Up -->
+          <div id="popupAlert" class="popup-alert hidden" role="status" aria-live="polite"></div>
+
+          <!-- 4 Dedicated Room Corners (Landmarks) -->
+          <div id="roomBed" class="room-prop room-bed" aria-hidden="true">
+            <div class="prop-cluster">
+              <span>🛏️</span>
+              <span class="mini-prop">🛋️</span>
+            </div>
+            <span class="prop-label">Rest Corner</span>
+          </div>
+
+          <div id="roomTub" class="room-prop room-tub" aria-hidden="true">
+            <div class="prop-cluster">
+              <span>🛁</span>
+              <span class="mini-prop">🦆</span>
+              <span class="mini-prop">🧴</span>
+            </div>
+            <span class="prop-label">Bath Corner</span>
+          </div>
+
+          <div id="roomToyCorner" class="room-prop room-toy-corner" aria-hidden="true">
+            <div class="prop-cluster">
+              <span id="roomToyIcon">⚽</span>
+              <span class="mini-prop">🪶</span>
+              <span class="mini-prop">🪵</span>
+            </div>
+            <span class="prop-label">Play Area</span>
+          </div>
+
+          <div id="roomBowl" class="room-prop room-bowl" aria-hidden="true">
+            <span class="bowl-food hidden" id="roomBowlFood">🐟</span>
+            <div class="prop-cluster">
+              <span>🥣</span>
+              <span class="mini-prop">🚰</span>
+            </div>
+            <span class="prop-label">Feed Corner</span>
+          </div>
+
+          <!-- Main Pet Arena -->
+          <div class="pet-arena">
+            <div id="speechBubble" class="speech-bubble">Hi friend!</div>
+
+            <div id="petMover" class="pet-mover">
+              <div id="effectsLayer" class="effects-layer" aria-hidden="true"></div>
+              <button id="petTouchArea" class="pet-touch-btn" type="button" aria-label="Tap or pet your pal">
+                <div id="petDisplay" class="pet pet-display"></div>
+              </button>
+              <div id="sleepBlanket" class="sleep-blanket hidden" aria-hidden="true">
+                <span class="blanket-pattern">✦ 🌙 ✦</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Contextual Activity Zone Overlay -->
+          <div id="activityZone" class="activity-zone hidden" aria-live="polite">
+            <div class="activity-header">
+              <span id="activityTitle" class="activity-title">Activity</span>
+              <button id="closeActivityBtn" class="btn-close-activity" type="button">✕ Room</button>
+            </div>
+            <p id="activityPrompt" class="activity-prompt">Choose a tool or tap your pet!</p>
+            <div id="activityInteractiveArea" class="activity-interactive-area"></div>
+          </div>
+
+          <!-- Pause Modal -->
+          <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-label="Game Paused">
+            <div class="modal-card">
+              <h3>⏸️ Game Paused</h3>
+              <p>Take a breather! Your little buddy is safe in the Pet Care Centre.</p>
+              <div class="modal-actions">
+                <button id="resumeBtn" class="btn-primary btn-large" type="button">▶ Resume</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Action Bar (+ Conditional Vet Care Buttons when Unwell) -->
+        <nav class="actions-bar" aria-label="Pet care actions">
+          <button id="feedBtn" class="action-btn btn-feed" type="button">
+            <span class="action-icon" aria-hidden="true">🍎</span>
+            <span class="action-text">
+              <span class="action-title">Feed</span>
+              <span class="action-hint">Food &amp; Water</span>
+            </span>
+          </button>
+
+          <button id="bathBtn" class="action-btn btn-bath" type="button">
+            <span class="action-icon" aria-hidden="true">🫧</span>
+            <span class="action-text">
+              <span class="action-title">Bath</span>
+              <span class="action-hint">Wash &amp; Dry</span>
+            </span>
+          </button>
+
+          <button id="playBtn" class="action-btn btn-play" type="button">
+            <span class="action-icon" aria-hidden="true">⚽</span>
+            <span class="action-text">
+              <span class="action-title">Play</span>
+              <span class="action-hint">Toys &amp; Fun</span>
+            </span>
+          </button>
+
+          <button id="restBtn" class="action-btn btn-rest" type="button">
+            <span class="action-icon" aria-hidden="true">🌙</span>
+            <span class="action-text">
+              <span class="action-title">Rest</span>
+              <span class="action-hint">Sleep &amp; Calm</span>
+            </span>
+          </button>
+
+          <button id="checkupBtn" class="action-btn btn-care hidden" type="button">
+            <span class="action-icon" aria-hidden="true">🩺</span>
+            <span class="action-text">
+              <span class="action-title">Check-up</span>
+              <span class="action-hint">Heartbeat</span>
+            </span>
+          </button>
+
+          <button id="medicineBtn" class="action-btn btn-medicine hidden" type="button">
+            <span class="action-icon" aria-hidden="true">💊</span>
+            <span class="action-text">
+              <span class="action-title">Medicine</span>
+              <span class="action-hint">Heal Pet</span>
+            </span>
+          </button>
+        </nav>
+      </section>
+
+      <!-- Screen 3: Pet Care Certificate & Creative Result Screen -->
+      <section id="resultScreen" class="screen-panel result-screen hidden" aria-label="Game Result">
+        <div id="resultCelebrationFx" class="result-celebration-fx" aria-hidden="true"></div>
+
+        <div class="certificate-card">
+          <div class="cert-banner">
+            <div id="resultIcon" class="result-icon" aria-hidden="true">🏆</div>
+            <div>
+              <p class="cert-subtitle">Pet Care Certificate</p>
+              <h2 id="resultTitle">You Win!</h2>
+              <p id="resultMessage" class="result-message">Great job caring for your pet!</p>
+            </div>
+            <div id="resultPetPose" class="result-pet-pose" aria-hidden="true"></div>
+          </div>
+
+          <div class="result-summary-row">
+            <div class="result-stat">
+              <span class="result-label">Final Score</span>
+              <span id="finalScoreDisplay" class="result-number">0</span>
+            </div>
+            <div class="result-stat">
+              <span class="result-label">Best Score</span>
+              <span id="resultBestScoreDisplay" class="result-number">0</span>
+            </div>
+            <div class="result-stat">
+              <span class="result-label">Care Rating</span>
+              <div id="starRatingBox" class="star-rating-box" aria-label="Star rating"></div>
+            </div>
+            <div id="newHighScoreBadge" class="new-best-badge hidden">
+              ✨ New High Score!
+            </div>
+          </div>
+
+          <div class="care-report">
+            <h3>Health &amp; Care Report</h3>
+            <div id="careReportGrid" class="care-report-grid"></div>
+            <p id="careAdviceText" class="care-advice"></p>
+          </div>
+
+          <div class="cert-bottom-grid">
+            <div class="activity-counts-box">
+              <h4>Activity Summary</h4>
+              <div id="activityCountsGrid" class="activity-counts-grid"></div>
+            </div>
+
+            <div class="reward-badges-box">
+              <h4>Reward Badges</h4>
+              <div id="rewardBadgesList" class="reward-badges-list"></div>
+            </div>
+          </div>
+
+          <div class="result-actions">
+            <button id="resultRestartBtn" class="btn-primary btn-large" type="button">🔄 Play Again</button>
+            <button id="resultChangePetBtn" class="btn-secondary btn-large" type="button">🐾 Change Pet</button>
+            <button id="resultResetBtn" class="btn-outline btn-large" type="button">🏠 Reset</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Reset Confirmation Modal -->
+    <div id="resetConfirmModal" class="confirm-modal hidden" role="dialog" aria-modal="true"
+      aria-labelledby="confirmTitle">
+      <div class="modal-card">
+        <h3 id="confirmTitle">🏠 Start a new game?</h3>
+        <p>Start a new game? Your current score will be lost.</p>
+        <div class="modal-actions">
+          <button id="cancelResetBtn" class="btn-outline btn-small" type="button">Keep Playing</button>
+          <button id="confirmResetBtn" class="btn-danger btn-small" type="button">Yes, Reset</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+
+</html>

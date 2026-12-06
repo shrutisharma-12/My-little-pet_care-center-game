@@ -1,0 +1,13 @@
+# macOS metadata
+.DS_Store
+*.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor directories
+.vscode/
+.idea/
+
+# OS generated files
+Thumbs.db
+ehthumbs.db
